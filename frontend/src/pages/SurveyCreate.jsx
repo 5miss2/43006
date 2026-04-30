@@ -1,0 +1,408 @@
+import React, { useState } from 'react';
+import { 
+  Card, 
+  Form, 
+  Input, 
+  Button, 
+  Tabs, 
+  Switch, 
+  message,
+  Row,
+  Col,
+  DatePicker,
+  InputNumber,
+  Divider,
+  Space
+} from 'antd';
+import { 
+  SaveOutlined, 
+  PlusOutlined,
+  GlobalOutlined,
+  SettingOutlined
+} from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import dayjs from 'dayjs';
+import Layout from '../components/Layout';
+import QuestionEditor from '../components/QuestionEditor';
+import api from '../services/api';
+import { generateShortId } from '../utils/helpers';
+
+const { TabPane } = Tabs;
+const { TextArea } = Input;
+
+const SurveyCreate = () => {
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(false);
+  const [questions, setQuestions] = useState([]);
+  const [activeTab, setActiveTab] = useState('basic');
+  const navigate = useNavigate();
+
+  const [settings, setSettings] = useState({
+    anonymous: false,
+    allowMultipleResponses: false,
+    requireLogin: false,
+    collectEmail: false,
+    expirationDate: null,
+    maxResponses: null,
+    customRedirectUrl: ''
+  });
+
+  const [theme, setTheme] = useState({
+    primaryColor: '#3b82f6',
+    backgroundColor: '#ffffff',
+    font: 'system-ui'
+  });
+
+  const handleAddQuestion = (type = 'single') => {
+    const newQuestion = {
+      id: generateShortId(),
+      type,
+      title: '',
+      description: '',
+      required: false,
+      options: type === 'single' || type === 'multiple' ? [
+        { id: generateShortId(), text: '选项1', value: '1' },
+        { id: generateShortId(), text: '选项2', value: '2' }
+      ] : undefined,
+      logic: [],
+      settings: {
+        allowOther: false,
+        placeholder: '',
+        min: 1,
+        max: 5
+      }
+    };
+    setQuestions([...questions, newQuestion]);
+  };
+
+  const handleUpdateQuestion = (questionId, updatedQuestion) => {
+    setQuestions(questions.map(q => 
+      q.id === questionId ? updatedQuestion : q
+    ));
+  };
+
+  const handleDeleteQuestion = (questionId) => {
+    setQuestions(questions.filter(q => q.id !== questionId));
+  };
+
+  const handleMoveQuestion = (fromIndex, toIndex) => {
+    const newQuestions = [...questions];
+    const [movedQuestion] = newQuestions.splice(fromIndex, 1);
+    newQuestions.splice(toIndex, 0, movedQuestion);
+    setQuestions(newQuestions);
+  };
+
+  const handleSettingChange = (field, value) => {
+    setSettings(prev => ({
+      ...prev,
+      [field]: value
+    }));
+  };
+
+  const handleThemeChange = (field, value) => {
+    setTheme(prev => ({
+      ...prev,
+      [field]: value
+    }));
+  };
+
+  const handleSave = async (publish = false) => {
+    try {
+      const values = await form.validateFields();
+      
+      if (questions.length === 0) {
+        message.warning('请至少添加一个问题');
+        return;
+      }
+
+      // 验证所有问题都有标题
+      const invalidQuestions = questions.filter(q => !q.title || q.title.trim() === '');
+      if (invalidQuestions.length > 0) {
+        message.warning('请填写所有问题的标题');
+        return;
+      }
+
+      setLoading(true);
+
+      const surveyData = {
+        title: values.title,
+        description: values.description || '',
+        questions,
+        settings: {
+          ...settings,
+          expirationDate: settings.expirationDate ? settings.expirationDate.toISOString() : null
+        },
+        theme,
+        status: publish ? 'published' : 'draft'
+      };
+
+      const response = await api.post('/surveys', surveyData);
+      
+      message.success(publish ? '问卷发布成功！' : '问卷保存成功！');
+      navigate('/surveys');
+    } catch (error) {
+      console.error('保存问卷失败:', error);
+      message.error(error.response?.data?.message || '保存问卷失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Layout title="创建问卷">
+      <Form form={form} layout="vertical">
+        <Card style={{ marginBottom: 16 }}>
+          <Form.Item
+            name="title"
+            label="问卷标题"
+            rules={[{ required: true, message: '请输入问卷标题' }]}
+          >
+            <Input 
+              placeholder="请输入问卷标题" 
+              size="large"
+              maxLength={200}
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="description"
+            label="问卷描述"
+          >
+            <TextArea 
+              placeholder="请输入问卷描述（可选）" 
+              rows={3}
+              maxLength={2000}
+            />
+          </Form.Item>
+        </Card>
+
+        <Tabs 
+          activeKey={activeTab} 
+          onChange={setActiveTab}
+          type="card"
+        >
+          <TabPane 
+            tab={
+              <span>
+                <PlusOutlined />
+                问题设计 ({questions.length})
+              </span>
+            } 
+            key="questions"
+          >
+            <Card>
+              {questions.map((question, index) => (
+                <QuestionEditor
+                  key={question.id}
+                  question={question}
+                  index={index}
+                  totalQuestions={questions.length}
+                  onUpdate={handleUpdateQuestion}
+                  onDelete={() => handleDeleteQuestion(question.id)}
+                  onMoveUp={() => handleMoveQuestion(index, index - 1)}
+                  onMoveDown={() => handleMoveQuestion(index, index + 1)}
+                  allQuestions={questions}
+                />
+              ))}
+
+              <Divider />
+
+              <div style={{ textAlign: 'center' }}>
+                <Space wrap>
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />}
+                    onClick={() => handleAddQuestion('single')}
+                    size="large"
+                  >
+                    添加单选题
+                  </Button>
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />}
+                    onClick={() => handleAddQuestion('multiple')}
+                    size="large"
+                  >
+                    添加多选题
+                  </Button>
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />}
+                    onClick={() => handleAddQuestion('text')}
+                    size="large"
+                  >
+                    添加填空题
+                  </Button>
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />}
+                    onClick={() => handleAddQuestion('rating')}
+                    size="large"
+                  >
+                    添加评分题
+                  </Button>
+                  <Button 
+                    type="dashed" 
+                    icon={<PlusOutlined />}
+                    onClick={() => handleAddQuestion('date')}
+                    size="large"
+                  >
+                    添加日期题
+                  </Button>
+                </Space>
+              </div>
+            </Card>
+          </TabPane>
+
+          <TabPane 
+            tab={
+              <span>
+                <SettingOutlined />
+                问卷设置
+              </span>
+            } 
+            key="settings"
+          >
+            <Card>
+              <Row gutter={24}>
+                <Col span={12}>
+                  <Card 
+                    title="基础设置" 
+                    size="small"
+                    style={{ marginBottom: 16 }}
+                  >
+                    <Form.Item label="匿名回答" style={{ marginBottom: 16 }}>
+                      <Switch
+                        checked={settings.anonymous}
+                        onChange={(checked) => handleSettingChange('anonymous', checked)}
+                      />
+                      <span style={{ marginLeft: 8 }}>
+                        {settings.anonymous ? '已开启' : '已关闭'}
+                      </span>
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        开启后，不会记录回答者的身份信息
+                      </div>
+                    </Form.Item>
+
+                    <Form.Item label="允许重复填写" style={{ marginBottom: 16 }}>
+                      <Switch
+                        checked={settings.allowMultipleResponses}
+                        onChange={(checked) => handleSettingChange('allowMultipleResponses', checked)}
+                      />
+                      <span style={{ marginLeft: 8 }}>
+                        {settings.allowMultipleResponses ? '已允许' : '已禁止'}
+                      </span>
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        禁止后，同一设备/用户只能填写一次
+                      </div>
+                    </Form.Item>
+
+                    <Form.Item label="需要登录" style={{ marginBottom: 16 }}>
+                      <Switch
+                        checked={settings.requireLogin}
+                        onChange={(checked) => handleSettingChange('requireLogin', checked)}
+                      />
+                      <span style={{ marginLeft: 8 }}>
+                        {settings.requireLogin ? '已开启' : '已关闭'}
+                      </span>
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        开启后，只有登录用户才能填写问卷
+                      </div>
+                    </Form.Item>
+
+                    <Form.Item label="收集邮箱" style={{ marginBottom: 16 }}>
+                      <Switch
+                        checked={settings.collectEmail}
+                        onChange={(checked) => handleSettingChange('collectEmail', checked)}
+                      />
+                      <span style={{ marginLeft: 8 }}>
+                        {settings.collectEmail ? '已开启' : '已关闭'}
+                      </span>
+                    </Form.Item>
+                  </Card>
+
+                  <Card title="限制设置" size="small">
+                    <Form.Item label="过期时间" style={{ marginBottom: 16 }}>
+                      <DatePicker
+                        showTime
+                        placeholder="选择过期时间"
+                        value={settings.expirationDate}
+                        onChange={(date) => handleSettingChange('expirationDate', date)}
+                        disabledDate={(current) => current && current < dayjs().startOf('day')}
+                        style={{ width: '100%' }}
+                      />
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        过期后问卷将自动关闭
+                      </div>
+                    </Form.Item>
+
+                    <Form.Item label="最大回答数量" style={{ marginBottom: 0 }}>
+                      <InputNumber
+                        placeholder="不限制"
+                        value={settings.maxResponses}
+                        onChange={(value) => handleSettingChange('maxResponses', value)}
+                        min={1}
+                        style={{ width: '100%' }}
+                      />
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        达到数量后问卷将自动关闭
+                      </div>
+                    </Form.Item>
+                  </Card>
+                </Col>
+
+                <Col span={12}>
+                  <Card title="完成设置" size="small">
+                    <Form.Item label="完成后跳转链接" style={{ marginBottom: 0 }}>
+                      <Input
+                        placeholder="https://example.com/thank-you"
+                        value={settings.customRedirectUrl}
+                        onChange={(e) => handleSettingChange('customRedirectUrl', e.target.value)}
+                      />
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        填写完成后自动跳转到指定页面（可选）
+                      </div>
+                    </Form.Item>
+                  </Card>
+                </Col>
+              </Row>
+            </Card>
+          </TabPane>
+        </Tabs>
+
+        <Card 
+          style={{ marginTop: 16 }}
+          style={{ textAlign: 'right' }}
+        >
+          <Space>
+            <Button 
+              onClick={() => navigate('/surveys')}
+              size="large"
+            >
+              取消
+            </Button>
+            <Button 
+              icon={<SaveOutlined />}
+              loading={loading}
+              onClick={() => handleSave(false)}
+              size="large"
+            >
+              保存草稿
+            </Button>
+            <Button 
+              type="primary"
+              icon={<GlobalOutlined />}
+              loading={loading}
+              onClick={() => handleSave(true)}
+              size="large"
+            >
+              发布问卷
+            </Button>
+          </Space>
+        </Card>
+      </Form>
+    </Layout>
+  );
+};
+
+export default SurveyCreate;
