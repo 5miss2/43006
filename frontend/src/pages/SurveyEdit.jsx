@@ -37,10 +37,21 @@ const SurveyEdit = () => {
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [questions, setQuestions] = useState([]);
-  const [activeTab, setActiveTab] = useState('basic');
+  const [activeTab, setActiveTab] = useState('questions');
   const [survey, setSurvey] = useState(null);
   const navigate = useNavigate();
   const { id } = useParams();
+
+  // URL格式验证
+  const isValidUrl = (url) => {
+    if (!url) return true;
+    try {
+      new URL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const [settings, setSettings] = useState({
     anonymous: false,
@@ -147,24 +158,131 @@ const SurveyEdit = () => {
     try {
       const values = await form.validateFields();
       
-      if (questions.length === 0) {
-        message.warning('请至少添加一个问题');
-        return;
+      // 发布时需要严格验证
+      if (publish) {
+        // 必须有问题
+        if (questions.length === 0) {
+          message.warning('发布的问卷至少需要添加一个问题');
+          return;
+        }
+
+        // 验证所有问题都有标题
+        const invalidQuestions = questions.filter(q => !q.title || q.title.trim() === '');
+        if (invalidQuestions.length > 0) {
+          message.warning('请填写所有问题的标题');
+          return;
+        }
+
+        // 验证单选/多选题的选项
+        for (let i = 0; i < questions.length; i++) {
+          const q = questions[i];
+          if (q.type === 'single' || q.type === 'multiple') {
+            // 必须有至少2个选项
+            if (!q.options || q.options.length < 2) {
+              message.warning(`第${i + 1}题（${q.title || '未命名问题'}）至少需要2个选项`);
+              return;
+            }
+
+            // 验证选项文本不能为空
+            const emptyOptions = q.options.filter(opt => !opt.text || opt.text.trim() === '');
+            if (emptyOptions.length > 0) {
+              message.warning(`第${i + 1}题存在空选项，请填写所有选项内容`);
+              return;
+            }
+
+            // 验证选项值唯一性
+            const optionValues = q.options.map(opt => opt.value);
+            const uniqueValues = new Set(optionValues);
+            if (uniqueValues.size !== optionValues.length) {
+              message.warning(`第${i + 1}题存在重复的选项值`);
+              return;
+            }
+          }
+
+          // 验证评分题的min和max
+          if (q.type === 'rating') {
+            const min = q.settings?.min || 1;
+            const max = q.settings?.max || 5;
+            if (min >= max) {
+              message.warning(`第${i + 1}题的最低分必须小于最高分`);
+              return;
+            }
+          }
+
+          // 验证逻辑跳转规则
+          if (q.logic && q.logic.length > 0) {
+            for (let j = 0; j < q.logic.length; j++) {
+              const logic = q.logic[j];
+              if (!logic.condition.optionId) {
+                message.warning(`第${i + 1}题的第${j + 1}条逻辑规则未选择触发选项`);
+                return;
+              }
+              if (!logic.action.targetQuestionId) {
+                message.warning(`第${i + 1}题的第${j + 1}条逻辑规则未选择目标问题`);
+                return;
+              }
+              // 验证目标问题是否存在
+              const targetQuestion = questions.find(q2 => q2.id === logic.action.targetQuestionId);
+              if (!targetQuestion) {
+                message.warning(`第${i + 1}题的第${j + 1}条逻辑规则的目标问题不存在`);
+                return;
+              }
+            }
+          }
+        }
       }
 
-      // 验证所有问题都有标题
-      const invalidQuestions = questions.filter(q => !q.title || q.title.trim() === '');
-      if (invalidQuestions.length > 0) {
-        message.warning('请填写所有问题的标题');
+      // 验证跳转URL格式（如果有）
+      if (settings.customRedirectUrl && !isValidUrl(settings.customRedirectUrl)) {
+        message.warning('请输入有效的跳转链接URL');
         return;
       }
 
       setLoading(true);
 
+      // 清理问题数据，移除不必要的字段，确保数据格式正确
+      const cleanedQuestions = questions.map(q => {
+        const cleaned = {
+          ...q,
+          // 确保必填字段存在
+          id: q.id,
+          type: q.type,
+          title: q.title || '',
+          description: q.description || '',
+          required: q.required || false,
+          settings: q.settings || {}
+        };
+
+        // 根据问题类型处理字段
+        if (q.type === 'single' || q.type === 'multiple') {
+          cleaned.options = (q.options || []).map(opt => ({
+            id: opt.id,
+            text: opt.text || '',
+            value: opt.value || ''
+          }));
+        }
+
+        // 处理逻辑跳转
+        if (q.logic && q.logic.length > 0) {
+          cleaned.logic = q.logic.map(logic => ({
+            condition: {
+              optionId: logic.condition.optionId,
+              value: logic.condition.value
+            },
+            action: {
+              type: logic.action.type,
+              targetQuestionId: logic.action.targetQuestionId
+            }
+          }));
+        }
+
+        return cleaned;
+      });
+
       const surveyData = {
         title: values.title,
         description: values.description || '',
-        questions,
+        questions: cleanedQuestions,
         settings: {
           ...settings,
           expirationDate: settings.expirationDate ? settings.expirationDate.toISOString() : null
@@ -446,8 +564,7 @@ const SurveyEdit = () => {
         </Tabs>
 
         <Card 
-          style={{ marginTop: 16 }}
-          style={{ textAlign: 'right' }}
+          style={{ marginTop: 16, textAlign: 'right' }}
         >
           <Space>
             <Button 

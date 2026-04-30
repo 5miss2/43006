@@ -41,21 +41,52 @@ const QuestionEditor = ({
   const [expanded, setExpanded] = useState(['logic']);
 
   const handleTypeChange = (type) => {
+    // 保留原有数据，只更新必要的字段
     const updatedQuestion = {
       ...question,
-      type,
-      options: type === 'single' || type === 'multiple' 
-        ? question.options || [
-            { id: generateShortId(), text: '选项1', value: '1' },
-            { id: generateShortId(), text: '选项2', value: '2' }
-          ]
-        : undefined,
-      settings: type === 'rating' 
-        ? { min: 1, max: 5, allowOther: false }
-        : type === 'text'
-        ? { placeholder: '', allowOther: false }
-        : { allowOther: false }
+      type
     };
+
+    // 处理选项：只有切换到单选/多选时才初始化选项（如果没有的话）
+    if (type === 'single' || type === 'multiple') {
+      if (!question.options || question.options.length === 0) {
+        // 如果之前没有选项，初始化默认选项
+        updatedQuestion.options = [
+          { id: generateShortId(), text: '选项1', value: '1' },
+          { id: generateShortId(), text: '选项2', value: '2' }
+        ];
+      } else {
+        // 保留原有选项
+        updatedQuestion.options = question.options;
+      }
+    } else {
+      // 非单选/多选类型，移除options字段（但不删除，设为undefined）
+      updatedQuestion.options = question.options;
+    }
+
+    // 处理settings：保留原有设置，只更新类型相关的默认值
+    const currentSettings = question.settings || {};
+    
+    if (type === 'rating') {
+      updatedQuestion.settings = {
+        ...currentSettings,
+        min: currentSettings.min ?? 1,
+        max: currentSettings.max ?? 5,
+        allowOther: currentSettings.allowOther ?? false
+      };
+    } else if (type === 'text') {
+      updatedQuestion.settings = {
+        ...currentSettings,
+        placeholder: currentSettings.placeholder ?? '',
+        allowOther: currentSettings.allowOther ?? false
+      };
+    } else {
+      updatedQuestion.settings = {
+        ...currentSettings,
+        allowOther: currentSettings.allowOther ?? false
+      };
+    }
+
     onUpdate(question.id, updatedQuestion);
   };
 
@@ -281,28 +312,60 @@ const QuestionEditor = ({
           
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item label="最低分">
+              <Form.Item 
+                label="最低分"
+                validateStatus={(question.settings?.min || 1) >= (question.settings?.max || 5) ? 'error' : ''}
+                help={(question.settings?.min || 1) >= (question.settings?.max || 5) ? '最低分必须小于最高分' : ''}
+              >
                 <InputNumber
                   min={1}
-                  max={10}
+                  max={Math.min(10, (question.settings?.max || 5) - 1)}
                   value={question.settings?.min || 1}
-                  onChange={(value) => handleSettingChange('min', value)}
+                  onChange={(value) => {
+                    // 确保min < max
+                    const currentMax = question.settings?.max || 5;
+                    if (value >= currentMax) {
+                      // 如果min >= max，自动调整max
+                      handleSettingChange('max', value + 1);
+                    }
+                    handleSettingChange('min', value);
+                  }}
                   style={{ width: '100%' }}
                 />
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item label="最高分">
+              <Form.Item 
+                label="最高分"
+                validateStatus={(question.settings?.min || 1) >= (question.settings?.max || 5) ? 'error' : ''}
+                help={(question.settings?.min || 1) >= (question.settings?.max || 5) ? '最高分必须大于最低分' : ''}
+              >
                 <InputNumber
-                  min={1}
+                  min={Math.max(2, (question.settings?.min || 1) + 1)}
                   max={10}
                   value={question.settings?.max || 5}
-                  onChange={(value) => handleSettingChange('max', value)}
+                  onChange={(value) => {
+                    // 确保max > min
+                    const currentMin = question.settings?.min || 1;
+                    if (value <= currentMin) {
+                      // 如果max <= min，自动调整min
+                      handleSettingChange('min', value - 1);
+                    }
+                    handleSettingChange('max', value);
+                  }}
                   style={{ width: '100%' }}
                 />
               </Form.Item>
             </Col>
           </Row>
+          
+          {/* 显示当前评分范围预览 */}
+          <div style={{ marginTop: 8, padding: 8, background: '#f5f5f5', borderRadius: 4 }}>
+            <Text type="secondary">
+              评分范围：{question.settings?.min || 1} 分 ~ {question.settings?.max || 5} 分
+              （共 {(question.settings?.max || 5) - (question.settings?.min || 1) + 1} 个等级）
+            </Text>
+          </div>
         </div>
       )}
 
@@ -383,11 +446,19 @@ const QuestionEditor = ({
                           >
                             {allQuestions
                               .filter(q => q.id !== question.id)
-                              .map((q, idx) => (
-                                <Option key={q.id} value={q.id}>
-                                  Q{idx + 1}: {q.title}
-                                </Option>
-                              ))}
+                              .map((q, idx) => {
+                                // 获取当前问题在allQuestions中的实际索引（用于显示Q号）
+                                const actualIndex = allQuestions.findIndex(q2 => q2.id === q.id);
+                                // 处理空标题
+                                const displayTitle = q.title && q.title.trim() !== '' 
+                                  ? q.title 
+                                  : `（未命名问题）`;
+                                return (
+                                  <Option key={q.id} value={q.id}>
+                                    Q{actualIndex + 1}: {displayTitle}
+                                  </Option>
+                                );
+                              })}
                           </Select>
                           <Button
                             type="text"
